@@ -1,0 +1,11 @@
+import { workbuddyAdapter } from '../lib/adapters/workbuddy.js';
+import { ask } from '../lib/bridge-core.js';
+import { loadSkillCatalog, selectSkills, renderSkillInjection } from '../lib/skill-injection.js';
+import { buildReviewRequest } from '../lib/review.js';
+const brief = ['[Dispatch Brief]','Level: T2 standard','[Final goal] 核实 2026 年 Windows 本地语音转文字（ASR）方案，输出文档级可复现对比报告。','[Deliverables]','- D:/本机游戏/reports/asr-2026.md（UTF-8 Markdown）','- 至少 5 个方案；每个方案列：官网/仓库 URL、最近一次 release 日期、是否支持完全离线、中文识别证据来源（官方声明/基准实测）、流式支持、代码许可证、模型权重许可。','[Constraints] 允许创建 reports 目录及该报告文件；其余只读；不安装、不下载模型、不跑基准；关键结论必须附原始 URL；不足 5 个如实说明，不凑数。'].join('\n');
+const task = '调研 Windows 本地 ASR 方案并输出报告';
+const reviewSkills = selectSkills(loadSkillCatalog(), { text: task, phase: 'review' });
+const request = buildReviewRequest({ brief, task, level: 'T2', round: 1, skillsText: renderSkillInjection(reviewSkills, 'Reviewer Skills') });
+console.log('SKILLS', reviewSkills.map((s) => s.id).join(','));
+const r = await ask(workbuddyAdapter, 9440, request, { waitMs: 320000, pollMs: 1000, stablePolls: 3 });
+console.log('RESULT', JSON.stringify({ ok: r.ok, sent: r.sent, timedOut: r.timedOut, waitedMs: r.waitedMs, reply: String(r.reply || '').slice(0, 1200) }));

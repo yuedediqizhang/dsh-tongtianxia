@@ -1,0 +1,50 @@
+{
+  "name": "@local/dsh-tongtianxia",
+  "version": "0.11.1",
+  "private": true,
+  "description": "一统天下：DSH 为主控，把多个免费 AI 桌面应用接入同一张任务板统一派发（通用 CDP 桥核 + 工人注册表 + 额度台账 + 审核门禁）。",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "engines": {
+    "node": ">=22.4",
+    "dsh": "^0.3.0-rc.3"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "worker-pool",
+    "orchestration",
+    "cdp"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node test/run-all.mjs"
+  }
+}

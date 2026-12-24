@@ -1,0 +1,6 @@
+node_modules/
+*.log
+*.tmp
+shot-*.png
+data/
+.DS_Store

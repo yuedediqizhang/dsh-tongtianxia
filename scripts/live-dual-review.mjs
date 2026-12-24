@@ -1,0 +1,13 @@
+import { createHash } from 'node:crypto';
+const defs = new Map();
+const ctx = { tools: { register: (d) => { defs.set(d.name, d); return () => {}; } }, effect: () => () => {}, inject: () => {} };
+const plugin = await import('../index.js');
+plugin.apply(ctx, {});
+const call = (name, args) => defs.get(name).execute(args);
+const workers = await call('ttx_workers', {});
+console.log('POOL', JSON.stringify(Object.fromEntries(Object.entries(workers.pool).map(([id,w]) => [id, {enabled:w.enabled, reachable:w.health?.reachable, busy:w.health?.busy}]))));
+const taskId = 'live-review-' + Date.now();
+const plan = await call('ttx_plan', { task: '调研 2026 年 Node.js 最新 LTS 版本并输出到 reports/node-lts.md', taskId, firstDispatch: true });
+console.log('PLAN', JSON.stringify({taskId, level:plan.classification?.level, gate:plan.gate, worker:plan.routing?.worker}));
+const review = await call('ttx_review', { taskId, brief: plan.brief, task: plan.classification ? '调研 Node.js LTS' : '', level: 'T2', waitMs: 120000 });
+console.log('REVIEW', JSON.stringify({ok:review.ok, blocked:review.blocked, passed:review.passed, error:review.error, gate:review.gate, rounds:review.rounds}, null, 2).slice(0,6000));

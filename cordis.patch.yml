@@ -1,0 +1,5 @@
+# dsh-tongtianxia bundle: one host plugin row. Override this row by id to change config.
+- insert:
+    - id: dsh-tongtianxia
+      name: '@local/dsh-tongtianxia'
+      config: {}

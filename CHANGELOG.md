@@ -1,0 +1,71 @@
+# 更新日志
+
+## 0.2.0 (2026-12-24)
+- 新增 WorkBuddy 适配器（端口 9440，环境变量 CDP 启动，选择器实测校准）。
+- 新增审核硬门禁（持久化门禁、2 个不同审核者、最少 2 轮、≥2 APPROVE），ttx_ask/ttx_send 强制校验。
+- 新增 ttx_gate 只读门禁查询、ttx_retry 换人重试（排除失败工人，按能力/成本/额度选下一个）。
+- 新增任务级 skill 注入（skills/ 内置 4 个 SKILL，ttx_plan 自动选并拼入 brief；ttx_review 注入 reviewer-verdict）。
+- 新增额度记账（parseCreditsUsed、creditsToday、dispatchCountToday）。
+- 路由改为免费优先 + 收费自动兜底（costTier），收费不需要逐项授权。
+- 修复桥核忙碌误判（可见停止按钮优先）、审核中断恢复（activeRound 复用）、部分回复不判卡死。
+- 配套 @local/dsh-tongtianxia-preset（一统天下（PTC）预设 + ttx_* 守卫）。
+- 配套 zaoba：WorkBuddy CDP 端口 9440，每日 08:00/12:30 定时签到已安装。
+
+## 0.3.0 (2026-12-24 晚)
+- 新增 Chatbox 适配器（端口 9450；textarea `[data-testid=message-input]` 支持；消息 `.user-msg`/`.assistant-msg`/`[data-testid=message-content]`）；实测 ask 返回「工作正常。」。
+- 桥核 snapshot 支持 textarea 的 value 读取与可见停止按钮判忙。
+- 额度知识表新增 chatbox（免费计划约 10,000 tokens/天）。
+
+## 0.4.0 (2026-12-24 晚)
+- 新增豆包（Doubao）桌面端适配器（端口 9451；页面匹配 doubao-chat/chat；tiptap 输入；聊天页发送按钮输入后才出现 -> lazySend；新对话快捷键 Ctrl+Shift+K；用户 send_message / 助手 receive_message / 内容 message_text_content）。实测 ask 5 秒返回「工作正常」。
+- 桥核支持 lazySend（发送按钮懒加载）与 newChatHotkey（快捷键新建对话）。
+- 工人池现在 4 家：Marvis / WorkBuddy / Chatbox / 豆包。
+
+
+## 0.5.0 (2026-12-24 晚)
+- 新增 AutoClaw（智谱）适配器（端口 9452；页面 zwork.html；textarea aria-label=给 AutoClaw 发送消息；focusClick 真实点击聚焦后 insertText 才生效；发送按钮输入后懒加载 aria-label=发送；用户 .msg.user / 助手 .msg.agent / 正文 .msg-content；实测 ask 6 秒返回并带「共消耗 N 积分 · Auto」）。
+- 桥核新增 focusClick 选项；发送按钮可用性改为只看 disabled/aria-disabled/data-disabled（不再误判 Tailwind disabled: 前缀）。
+- 工人池现在 5 家：Marvis / WorkBuddy / Chatbox / 豆包 / AutoClaw（AutoClaw costTier 2 收费兜底，Auto 0.40x 积分）。
+
+
+## 0.6.0 (2026-12-24 深夜)
+- 新增 TRAE CN 适配器（端口 9453；TRAE CN.exe --remote-debugging-port=9453；Agent solo-lite 页面；输入 .chat-input-v2-input-box-editable；发送 .chat-input-v2-send-button，用 useJsClick 才能触发；用户 section.user-message / 助手 .turn__agent-message / 正文 .agent-message-plan-flow）。实测 ask 6.1 秒返回「工作正常。」。
+- 桥核新增 useJsClick 选项。
+- 工人池现在 6 家：Marvis / WorkBuddy / Chatbox / 豆包 / AutoClaw / TRAE CN。
+
+
+## 0.7.0 (2026-12-24 深夜)
+- 新增商汤小浣熊适配器（端口 9454；raccoon-desktop://shell/local-agent/；tiptap 输入 .tiptap.ProseMirror；发送 button[aria-label=发送]；用户 .conversation-message.justify-end / 助手 .justify-start；正文 .desktop-message-markdown/.markdown-body；新建 button[aria-label=新建任务]）。实测 ask 8.1 秒返回「工作正常。」。
+- 已安装的 7 个 AI 桌面应用全部接入工人池：Marvis / WorkBuddy / Chatbox / 豆包 / AutoClaw / TRAE CN / 商汤小浣熊。
+- 额度知识表新增 raccoon（积分制，8033 积分，每日打卡首轮免积分）。
+
+
+## 0.8.0 (2026-12-24 深夜)
+- 新增持久化任务队列 lib/task-queue.js 与工具 ttx_queue（action: add/list/remove）：按「匹配工人额度过期紧迫度 → 成本档 → 优先级 → 任务分级」排序待办；队列文件在 profile data/dsh-tongtianxia/queue.json。
+- 新增 test/task-queue.test.mjs；工具总数 16，预设守卫白名单同步并已重载。
+- 新增 scripts/media-probe.mjs（每个工人内部串行、工人之间并行）用于图片/音频能力探针实测。
+
+
+## 0.9.0 (2026-12-24 深夜)
+- ttx_queue 新增 action=dispatch：自动走 ttx_plan →（T2 首次/T3 自动 ttx_review 双审）→ ttx_ask → 超时无回复自动 ttx_retry 换人一次；结果状态写回队列。实测 T1 翻译任务：Chatbox 未回复→自动换 Marvis → 60 秒内得到「你好世界，这是一次测试。」
+- 修复 lib/adapters/index.js readWorkers：无 workers.json 时默认 7 家全部启用且各带正确端口（此前其它适配器会被误配到 9333）；readWorkers 现在与 DEFAULT_WORKERS 合并。
+
+
+## 0.10.0 (2026-12-24 深夜)
+- 重写一统天下插件界面（client.js）：自动扫描本机已安装 AI 桌面应用（桌面/开始菜单快捷方式 + 安装目录），逐应用卡片显示连接状态（已连接/忙碌/未连接）、当前模型、可用额度与今日已用、今日签到状态。
+- 每个应用提供「连接」按钮（默认全部已连接时显示已连接；未连接点击触发带调试端口启动）与「每日领积分」按钮（WorkBuddy / TRAE CN 走 zaoba；其它显示不支持提示）。
+- 宿主 API 新增 GET /ttx-bridge/api/scan 与 POST /ttx-bridge/api/action（type: connect / checkin）；新增 lib/scan-apps.js；面板每 15 秒自动刷新 + 刷新按钮。
+- 新增 test/ui-api.test.mjs。
+
+
+## 0.11.0 (2026-12-24 深夜)
+- 界面美化：渐变 hero 头图、统计卡、彩色应用图标卡片、状态胶囊、双列额度指标、按钮悬停动效、响应式网格。
+- 新增「自动领取设置」按钮 + 设置弹窗：开关、每日时间、上次自动执行记录；新增 GET/POST /ttx-bridge/api/autoclaim；宿主持久化 autoclaim.json 并每分钟检查、到点对 WorkBuddy/TRAE CN 自动跑 zaoba 签到（默认启用 08:00）。
+- 测试新增 autoclaim API 验证。
+
+
+## 0.11.1 (2026-12-24 深夜)
+- 实机截图复查发现并修复：hero 区域被压成单行、副标题被 overflow:hidden 裁切 → hero 增加 minHeight 112 + padding，标题/副标题改用内联样式；截图确认副标题显示正常、布局恢复。
+- 用 scripts/start-workers.ps1 重新拉起退出的 5 个客户端（Chatbox/Doubao/AutoClaw/TRAE/小浣熊），截图确认 7/7 已连接。
+- 注意：重载插件后需要刷新 DSH 页面（Ctrl+R）才会加载新 client.js；刷新后侧栏入口切换正常。
+

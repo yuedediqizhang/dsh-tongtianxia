@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseCreditsUsed, recordUsage, readLedger } from '../lib/quota.js';
+assert.equal(parseCreditsUsed('WorkBuddy 已完成 15s 连接成功 已消耗 0 快速 21:07'), 0);
+assert.equal(parseCreditsUsed('已消耗 12.5 Credits'), 12.5);
+assert.equal(parseCreditsUsed('本次消耗 3 积分'), 3);
+assert.equal(parseCreditsUsed('没有用量信息'), null);
+const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ttx-quota-test-')), 'quota.json');
+const first = recordUsage('workbuddy', { via: 'ask', credits: 2.5 }, file);
+assert.equal(first.creditsToday, 2.5);
+const second = recordUsage('workbuddy', { via: 'review', credits: 1 }, file);
+assert.equal(second.creditsToday, 3.5);
+assert.equal(readLedger(file).workbuddy.dispatchCountToday, 2);
+console.log('quota-usage.test: all assertions passed');

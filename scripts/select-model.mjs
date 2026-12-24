@@ -1,0 +1,20 @@
+const port=Number(process.argv[2]); const match=process.argv[3]||''; const trigger=process.argv[4]; const want=process.argv[5];
+const list=await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+const page=list.find(p=>p.type==='page'&&String(p.url).includes(match))||list.find(p=>p.type==='page');
+const ws=new WebSocket(page.webSocketDebuggerUrl); await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true});});
+let q=0;const P=new Map();ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&P.has(m.id)){const p=P.get(m.id);P.delete(m.id);m.error?p.j(new Error(JSON.stringify(m.error))):p.r(m.result);}});
+const send=(method,params={})=>new Promise((r,j)=>{const id=++q;P.set(id,{r,j});ws.send(JSON.stringify({id,method,params}));});
+const ev=async expr=>{const o=await send('Runtime.evaluate',{expression:expr,returnByValue:true,awaitPromise:true}); if(o.exceptionDetails) throw new Error(o.exceptionDetails.text); return o.result?.value;};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+await ev(`document.querySelector(${JSON.stringify(trigger)})?.click()`);
+await sleep(700);
+const clicked=await ev(`(()=>{
+ const norm=v=>String(v==null?'':v).replace(/\\s+/g,' ').trim();
+ const opts=[...document.querySelectorAll('[role=\"option\"]')];
+ const target=opts.find(el=>norm(el.innerText).includes(${JSON.stringify(want)}));
+ if(!target) return {ok:false, options:opts.map(el=>norm(el.innerText).slice(0,100))};
+ target.click(); return {ok:true,text:norm(target.innerText).slice(0,160)};
+})()`);
+await sleep(900);
+const current=await ev(`(()=>{const el=document.querySelector(${JSON.stringify(trigger)}); const norm=v=>String(v==null?'':v).replace(/\\s+/g,' ').trim(); return el?norm(el.innerText):null;})()`);
+console.log(JSON.stringify({clicked,current},null,2)); ws.close();
