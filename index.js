@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { scanInstalledApps } from './lib/scan-apps.js';
+import { resolveZaobaDir } from './lib/zaoba-dir.js';
 import { ADAPTERS, getAdapter, readWorkers, writeWorkers } from './lib/adapters/index.js';
 import {
   status as bridgeStatus,
@@ -28,12 +29,13 @@ import { resolveRunsDir, buildPoolSnapshot, runReviewRounds } from './lib/orches
 
 const hashText = (text) => createHash('sha256').update(String(text)).digest('hex');
 const execFileAsync = promisify(execFile);
-const ZAOBA_DIR = 'D:/本机游戏/zaoba';
+const ZAOBA_DIR = resolveZaobaDir();
 const CHECKIN_MAP = { workbuddy: 'workbuddy', trae: 'trae-cn' };
 const localDay = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 async function runZaobaCheckin(workerId) {
   const zaobaId = CHECKIN_MAP[workerId];
-  if (!ZAOBA_DIR || !zaobaId) return { ok: false, supported: false, message: '暂不支持自动签到：该应用没有接入 zaoba 签到通道' };
+  if (!zaobaId) return { ok: false, supported: false, message: '暂不支持自动签到：该应用没有接入 zaoba 签到通道' };
+  if (!ZAOBA_DIR) return { ok: false, supported: false, message: '未找到可选组件 zaoba：把 zaoba 仓库放在插件同级目录，或设置环境变量 DSH_ZAOBA_DIR 指向它并重启 DSH 后，即可启用每日自动签到。' };
   let output = '';
   try {
     const r = await execFileAsync(process.execPath, ['src/index.js', 'run', '--only=' + zaobaId], { cwd: ZAOBA_DIR, timeout: 240000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 });
@@ -48,7 +50,7 @@ async function runZaobaCheckin(workerId) {
 }
 function resolveAutoClaimFile(stateFile = resolveStateFile()) { return path.join(path.dirname(stateFile), 'autoclaim.json'); }
 function readAutoClaim(file) {
-  const def = { enabled: true, time: '08:00', lastRunDate: null, lastResult: null };
+  const def = { enabled: !!resolveZaobaDir(), time: '08:00', lastRunDate: null, lastResult: null };
   try { const d = JSON.parse(fs.readFileSync(file, 'utf8')); if (d && typeof d === 'object') return { ...def, ...d }; } catch {}
   return def;
 }

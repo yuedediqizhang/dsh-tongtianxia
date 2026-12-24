@@ -69,3 +69,10 @@
 - 用 scripts/start-workers.ps1 重新拉起退出的 5 个客户端（Chatbox/Doubao/AutoClaw/TRAE/小浣熊），截图确认 7/7 已连接。
 - 注意：重载插件后需要刷新 DSH 页面（Ctrl+R）才会加载新 client.js；刷新后侧栏入口切换正常。
 
+
+## 0.11.2 (2026-12-24 深夜)
+- 可移植性（可到别的电脑使用）：新增 lib/zaoba-dir.js，自动探测可选 zaoba（环境变量 DSH_ZAOBA_DIR/ZAOBA_DIR → 插件同级 zaoba/ → 当前目录 → 用户主目录）；找不到时每日签到禁用并提示，不影响其它功能。
+- 安装路径全部相对化：lib/adapters/paths.js 的 LOCAL_APPDATA 替代写死的用户名路径；scripts/start-workers.ps1、README 同步。
+- 重写 README：安装步骤（克隆 → DSH 插件 → 添加插件选目录）、首次连接、面板用法、默认端口、数据位置、16 个工具、已知边界。
+- package.json files 补全 skills/scripts/test/CHANGELOG。
+
