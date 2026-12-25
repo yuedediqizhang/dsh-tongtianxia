@@ -76,3 +76,10 @@
 - 重写 README：安装步骤（克隆 → DSH 插件 → 添加插件选目录）、首次连接、面板用法、默认端口、数据位置、16 个工具、已知边界。
 - package.json files 补全 skills/scripts/test/CHANGELOG。
 
+
+## 0.12.0 (2026-12-25)
+- 启动自动扫描并连接：插件每次启动（含重载）后自动扫描本机已安装 AI 应用，逐个检查 CDP 状态；已连跳过，未连自动带调试端口启动（lib/startup-connect.js + 宿主 1.2s 后台启动钩子；单元测试设 DSH_TTX_NO_AUTOSTART=1 跳过）。新增 GET /ttx-bridge/api/startup。
+- 防卡死机制（开关默认关闭）：新增 lib/watchdog.js；设置存 watchdog.json（enabled:false, stuckMs:900000）。开启后每 60s 检查，工人连续忙碌超阈值先软取消（cancelGeneration：点停止按钮/ESC），无效则按调试端口 PID 杀进程树并重新 launch，记录 lastRecovery；API GET/POST /watchdog；面板英雄区「🛡 防卡死：关/开」按钮 + 统计卡显示状态。
+- ttx_retry：去掉 waitMs 参数（重任务可能超 1 小时）；内部等待上限从 30 分钟放宽到 24 小时；并在派发前补 authorizeDispatch 门禁校验，未过审返回 blocked:true 不触碰工人。
+- 新增 test/watchdog.test.mjs；ui-api.test 覆盖 /watchdog /startup；tools.test 禁用自动启动。
+

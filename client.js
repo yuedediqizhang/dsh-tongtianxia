@@ -163,6 +163,8 @@ window.__ModuleLoader__.load({
       const [auto, setAuto] = React.useState({ enabled: true, time: '08:00', lastRunDate: null, lastResult: null });
       const [autoOpen, setAutoOpen] = React.useState(false);
       const [autoSaving, setAutoSaving] = React.useState(false);
+      const [wd, setWd] = React.useState({ enabled: false, stuckMs: 900000, lastRecovery: null });
+      const [startup, setStartup] = React.useState(null);
       const [loading, setLoading] = React.useState(true);
       const [saving, setSaving] = React.useState(false);
       const [busy, setBusy] = React.useState('');
@@ -174,9 +176,16 @@ window.__ModuleLoader__.load({
         try {
           const st = await callApi('state');
           setEnabled(!!st.enabled);
-          const [sc, ac] = await Promise.all([callApi('scan'), callApi('autoclaim').catch(() => ({ enabled: false, time: '08:00' }))]);
+          const [sc, ac, wdRes, su] = await Promise.all([
+            callApi('scan'),
+            callApi('autoclaim').catch(() => ({ enabled: false, time: '08:00' })),
+            callApi('watchdog').catch(() => ({ enabled: false, stuckMs: 900000 })),
+            callApi('startup').catch(() => null),
+          ]);
           setScan(Array.isArray(sc) ? sc : []);
           if (ac && typeof ac === 'object') setAuto(ac);
+          if (wdRes && typeof wdRes === 'object') setWd(wdRes);
+          if (su && typeof su === 'object') setStartup(su);
           if (st.enabled) {
             const [p, q] = await Promise.all([callApi('pool'), callApi('quota')]);
             setPool(p || {}); setQuota(q || {});
@@ -217,6 +226,13 @@ window.__ModuleLoader__.load({
         catch (e) { setErr(String((e && e.message) || e)); } finally { setAutoSaving(false); }
       };
 
+      const toggleWatchdog = async () => {
+        if (busy === 'watchdog') return;
+        setBusy('watchdog');
+        try { const v = await callApi('watchdog', { enabled: !wd.enabled }); setWd(v); await reload(); }
+        catch (e) { setErr(String((e && e.message) || e)); } finally { setBusy(''); }
+      };
+
       const base = scan.filter((a) => a.installed !== false);
       const apps = base.map((a) => {
         const q = quota[a.id] || {};
@@ -243,6 +259,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ttx-hero-actions', style: { position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
             h('button', { type: 'button', className: 'ttx-switch ' + (enabled ? 'on' : ''), 'aria-label': '全局启用一统天下桥接', 'aria-pressed': enabled, disabled: loading || saving, onClick: toggle }, h('span')),
             h('span', { style: { fontSize: 12, fontWeight: 600 } }, enabled ? '全局桥接 已开启' : '全局桥接 已关闭'),
+            h('button', { type: 'button', className: 'ttx-hbtn', disabled: busy === 'watchdog', title: '防卡死：开关默认关闭；开启后工人连续忙碌超过阈值将自动取消/重启', onClick: toggleWatchdog }, '🛡 防卡死：' + (wd.enabled ? '开' : '关')),
             h('button', { type: 'button', className: 'ttx-hbtn', onClick: () => setAutoOpen(true) }, '⚙ 自动领取设置'),
             h('button', { type: 'button', className: 'ttx-hbtn', disabled: loading, onClick: () => reload() }, '⟳ 刷新'),
           ),
@@ -253,6 +270,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ttx-stat' }, h('div', { className: 'k' }, '已连接'), h('div', { className: 'v', style: { color: '#16a34a' } }, connected + ' / ' + apps.length), h('div', { className: 's' }, 'CDP 调试端口在线')),
           h('div', { className: 'ttx-stat' }, h('div', { className: 'k' }, '今日已用额度'), h('div', { className: 'v' }, usedSum ? String(usedSum) : '0'), h('div', { className: 's' }, '来自插件台账记录')),
           h('div', { className: 'ttx-stat' }, h('div', { className: 'k' }, '每日自动领取'), h('div', { className: 'v', style: { fontSize: 17, color: auto.enabled ? '#16a34a' : 'var(--dsw-alias-label-secondary)' } }, auto.enabled ? ('每日 ' + auto.time) : '已关闭'), h('div', { className: 's' }, 'WorkBuddy · TRAE CN')),
+          h('div', { className: 'ttx-stat' }, h('div', { className: 'k' }, '防卡死守护'), h('div', { className: 'v', style: { fontSize: 17, color: wd.enabled ? '#16a34a' : 'var(--dsw-alias-label-secondary)' } }, wd.enabled ? '已开启' : '已关闭'), h('div', { className: 's' }, wd.enabled ? ('连续忙碌 ' + Math.round((Number(wd.stuckMs) || 900000) / 60000) + ' 分钟自动恢复') : '默认关闭 · 可在右上角开启')),
         ),
         h('div', { className: 'ttx-sect-head' },
           h('h2', null, '本机 AI 应用'),
@@ -268,7 +286,7 @@ window.__ModuleLoader__.load({
             note: notes[a.id] || null,
           }))),
         h('div', { className: 'ttx-foot' },
-          '说明：连接按钮会在客户端未运行时带调试端口启动；已连接状态表示 CDP 端口在线。每日领积分当前自动化的应用为 WorkBuddy 与 TRAE CN（zaoba），其余应用会提示暂不支持。设备上的可用额度以各客户端显示为准，今日已用来自插件台账。',
+          '说明：连接按钮会在客户端未运行时带调试端口启动；已连接状态表示 CDP 端口在线。每日领积分当前自动化的应用为 WorkBuddy 与 TRAE CN（zaoba），其余应用会提示暂不支持。设备上的可用额度以各客户端显示为准，今日已用来自插件台账。' + (startup && startup.lastRunAt ? ('　启动自动连接：' + startup.results.filter((r) => r.action === 'connected').length + '/' + startup.results.length + ' 已连接。') : (startup && startup.running ? '　启动自动连接进行中…' : '')),
         ),
         autoOpen ? h(AutoClaimModal, { cfg: auto, saving: autoSaving, onClose: () => setAutoOpen(false), onSave: saveAuto }) : null,
       );

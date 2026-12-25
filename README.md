@@ -14,6 +14,8 @@
 - **持久化任务队列 `ttx_queue`**：按额度排序，`dispatch` 一条命令走完 plan →（需要时自动双审）→ ask → 超时换人
 - **技能自动注入**：4 个内置 skill（worker-discipline / research-evidence / code-delivery / reviewer-verdict）
 - **额度台账与能力矩阵**：记录每次派发的消耗；`ttx_probe` 真实探测各应用能力
+- **启动自动连接**：插件每次启动自动扫描本机已安装 AI 应用，已连的跳过，未连的自动带调试端口拉起
+- **防卡死守护（开关默认关闭）**：开启后若某工人连续忙碌超过阈值（默认 15 分钟），先软取消（停止按钮/Esc），无效则按调试端口 PID 重启客户端；设置保存在 `watchdog.json`，面板右上角「🛡 防卡死」可一键开关
 - **每日领积分**：可选集成 [zaoba](https://github.com/BorisSun0424-boop/zaoba)（WorkBuddy、TRAE CN）；其它应用按钮会如实提示暂不支持
 
 ## 环境要求
@@ -58,6 +60,7 @@
   - 今日签到状态（WorkBuddy / TRAE CN 来自 zaoba；其它为未接入提示）
   - 「连接」按钮（在线时显示「已连接」）与「每日领积分」按钮，结果就地反馈
 - 「⚙ 自动领取设置」：开关 + 每日时间 + 上次自动执行记录，保存在 `<profile>/data/dsh-tongtianxia/autoclaim.json`
+- 「🛡 防卡死：关/开」：一键切换防卡死守护（默认关），开启后连续忙碌超 15 分钟自动取消/重启；「防卡死守护」统计卡显示状态
 - 面板每 15 秒自动刷新，也可手动刷新
 
 ## 默认端口与安装位置
@@ -84,6 +87,7 @@
 - `capability-matrix.json`：能力探针结果
 - `queue.json`：任务队列（`ttx_queue`）
 - `autoclaim.json`：自动领取设置
+- `watchdog.json`：防卡死守护设置（默认 `{"enabled":false,"stuckMs":900000}`）
 - `runs/live/gates/<taskId>.json`：每个任务的审核门禁
 
 ## 工具列表（开启桥接后 16 个 `ttx_*`）
@@ -100,7 +104,7 @@
 | `ttx_plan` | 任务分级、路由、生成 brief 并创建持久化门禁（按关键词自动注入 skill） |
 | `ttx_review` | 双工人审核（2 个不同空闲工人，最多 2 轮，累计 ≥2 APPROVE 通过） |
 | `ttx_gate` | 查看门禁状态与轮次 |
-| `ttx_retry` | 派发超时/卡住时换下一个空闲工人重试 |
+| `ttx_retry` | 派发超时/卡住时换下一个空闲工人重试（无 waitMs 参数，最长等待 24h；先校验门禁） |
 | `ttx_queue` | 任务队列：`add` / `list` / `remove` / `dispatch`（自动 plan→review→ask→换人） |
 | `ttx_quota` | 查看额度台账、剩余估计、今日领用 |
 | `ttx_probe` | 对某工人做真实能力探针，写入能力矩阵 |

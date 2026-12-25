@@ -8,6 +8,9 @@ const handler = createApiHandler({
   onAction: async (body) => ({ ok: true, echo: body.type + ':' + body.worker }),
   getAutoClaim: () => ({ enabled: true, time: '08:00', lastRunDate: null }),
   setAutoClaim: async (patch) => ({ enabled: patch.enabled !== false, time: patch.time || '08:00', lastRunDate: null }),
+  getWatchdog: () => ({ enabled: false, stuckMs: 900000, lastRecovery: null }),
+  setWatchdog: async (patch) => ({ enabled: patch.enabled === true, stuckMs: patch.stuckMs || 900000, lastRecovery: null }),
+  getStartup: () => ({ running: false, lastRunAt: null, results: [] }),
 });
 function mockReq(method, url, body, headers = {}) { return { method, url, headers, on: (ev, cb) => { if (ev === 'data' && body) setTimeout(() => cb(body), 0); if (ev === 'end') setTimeout(cb, 0); }, destroy: () => {} }; }
 async function call(method, url, body, headers) { let out = null; const res = { statusCode: 0, setHeader: () => {}, end: (p) => { out = { status: res.statusCode, body: p }; } }; await handler(mockReq(method, url, body, headers), res); return out; }
@@ -27,3 +30,13 @@ console.log('AUTOCLAIM_POST', acPost.status, acPost.body);
 const acBad = await call('POST', '/autoclaim', JSON.stringify({ time: '25:99' }), { 'content-type': 'application/json', origin: 'http://127.0.0.1:57337', host: '127.0.0.1:57337' });
 console.log('AUTOCLAIM_BAD', acBad.status, acBad.body);
 if (acBad.status !== 400) throw new Error('autoclaim invalid time should be 400');
+
+const wdGet = await call('GET', '/watchdog');
+const wdParsed = JSON.parse(wdGet.body);
+if (wdGet.status !== 200 || wdParsed.value.enabled !== false) throw new Error('watchdog default must be off');
+const wdPost = await call('POST', '/watchdog', JSON.stringify({ enabled: true, stuckMs: 120000 }), { 'content-type': 'application/json', origin: 'http://127.0.0.1:57337', host: '127.0.0.1:57337' });
+if (wdPost.status !== 200 || JSON.parse(wdPost.body).value.enabled !== true) throw new Error('watchdog enable failed');
+const wdBad = await call('POST', '/watchdog', JSON.stringify({ stuckMs: 1000 }), { 'content-type': 'application/json', origin: 'http://127.0.0.1:57337', host: '127.0.0.1:57337' });
+if (wdBad.status !== 400) throw new Error('watchdog invalid stuckMs should be 400');
+const stGet = await call('GET', '/startup');
+console.log('WATCHDOG', wdGet.status, wdParsed.value.enabled, wdPost.status, wdBad.status, 'STARTUP', stGet.status);

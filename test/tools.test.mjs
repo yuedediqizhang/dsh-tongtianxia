@@ -5,6 +5,7 @@ import path from 'node:path';
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ttx-profile-'));
 process.env.DSH_PROFILE_DIR = profile;
+process.env.DSH_TTX_NO_AUTOSTART = '1'; // unit tests must not launch real desktop clients
 const dataDir = path.join(profile, 'data', 'dsh-tongtianxia');
 fs.mkdirSync(dataDir, { recursive: true });
 fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ enabled: true }));

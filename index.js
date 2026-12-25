@@ -13,6 +13,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { scanInstalledApps } from './lib/scan-apps.js';
 import { resolveZaobaDir } from './lib/zaoba-dir.js';
+import { readWatchdog, writeWatchdog, normalizeWatchdogPatch, shouldRecover } from './lib/watchdog.js';
+import { autoConnectInstalled } from './lib/startup-connect.js';
 import { ADAPTERS, getAdapter, readWorkers, writeWorkers } from './lib/adapters/index.js';
 import {
   status as bridgeStatus,
@@ -21,6 +23,7 @@ import {
   newChat,
   ask,
   launchApp,
+  cancelGeneration,
 } from './lib/bridge-core.js';
 import { resolveStateFile, readState, writeState, createApiHandler } from './lib/mode.js';
 import { buildPoolView } from './lib/pool-view.js';
@@ -113,6 +116,106 @@ export function apply(ctx, rawConfig = {}) {
   const autoTimer = setInterval(maybeAutoClaim, 60000);
   try { autoTimer.unref?.(); } catch {}
   ctx.effect(() => () => clearInterval(autoTimer));
+
+  // ---- Anti-stuck watchdog (switch default OFF, persisted in watchdog.json) ----
+  const watchdogFile = path.join(path.dirname(stateFile), 'watchdog.json');
+  const watchdogBusySince = new Map();
+  const watchdogRecovering = new Set();
+  let lastWatchdogCheck = 0;
+  const getWorkerPort = (id) => Number(readWorkers()[id]?.port) || 9333;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const killPortOwner = async (port) => {
+    const pids = new Set();
+    try {
+      const { stdout } = await execFileAsync('netstat', ['-ano'], { windowsHide: true, maxBuffer: 3 * 1024 * 1024 });
+      for (const line of String(stdout).split(/\r?\n/)) {
+        const m = line.trim().match(/^TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i);
+        if (m && Number(m[1]) === Number(port)) pids.add(Number(m[2]));
+      }
+    } catch {}
+    for (const pid of pids) {
+      try { await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15000 }); } catch {}
+    }
+    return [...pids];
+  };
+  const recoverWorker = async (id, reason) => {
+    if (watchdogRecovering.has(id)) return;
+    const adapter = getAdapter(id);
+    if (!adapter) return;
+    watchdogRecovering.add(id);
+    const port = getWorkerPort(id);
+    const record = { worker: id, at: new Date().toISOString(), reason, action: 'soft-cancel', ok: false, error: null };
+    try {
+      let cancelled = false;
+      try { const c = await cancelGeneration(adapter, port); cancelled = !!(c && c.ok); } catch {}
+      await sleep(3000);
+      let st = null; try { st = await bridgeStatus(adapter, port); } catch {}
+      if (cancelled && st && st.ok && st.reachable && !st.ui?.busy) {
+        record.ok = true;
+      } else {
+        record.action = 'restart';
+        const killed = await killPortOwner(port);
+        record.killedPids = killed;
+        await sleep(1500);
+        try { await launchApp(adapter, port); } catch (e) { record.error = String((e && e.message) || e); }
+        await sleep(1500);
+        try { const st2 = await bridgeStatus(adapter, port); record.ok = !!(st2 && st2.ok && st2.reachable); if (!record.ok) record.error = record.error || (st2 && st2.error) || '重连后仍不可达'; } catch (e) { record.error = record.error || String((e && e.message) || e); }
+      }
+    } catch (e) { record.error = String((e && e.message) || e); }
+    try { console.warn('[dsh-tongtianxia] watchdog recovery', JSON.stringify(record)); } catch {}
+    try { const cur = readWatchdog(watchdogFile); writeWatchdog(watchdogFile, { ...cur, lastRecovery: record }); } catch {}
+    watchdogRecovering.delete(id);
+  };
+  const watchdogTick = async () => {
+    try {
+      const cfg = readWatchdog(watchdogFile);
+      if (!cfg.enabled) { watchdogBusySince.clear(); return; }
+      if (Date.now() - lastWatchdogCheck < Math.max(Number(cfg.checkIntervalMs) || 60000, 10000)) return;
+      lastWatchdogCheck = Date.now();
+      const workers = readWorkers();
+      for (const id of Object.keys(ADAPTERS)) {
+        if (watchdogRecovering.has(id)) continue;
+        const wcfg = workers[id];
+        if (!wcfg || wcfg.enabled === false) { watchdogBusySince.delete(id); continue; }
+        const adapter = getAdapter(id);
+        let st = null;
+        try { st = await bridgeStatus(adapter, getWorkerPort(id)); } catch {}
+        const busy = !!(st && st.ok && st.ui?.busy);
+        if (!busy) { watchdogBusySince.delete(id); continue; }
+        if (!watchdogBusySince.has(id)) { watchdogBusySince.set(id, Date.now()); continue; }
+        if (shouldRecover(watchdogBusySince.get(id), Date.now(), cfg.stuckMs)) {
+          watchdogBusySince.delete(id);
+          await recoverWorker(id, '连续忙碌超过 ' + Math.round(Number(cfg.stuckMs) / 60000) + ' 分钟');
+        }
+      }
+    } catch {}
+  };
+  const watchdogTimer = setInterval(watchdogTick, 30000);
+  try { watchdogTimer.unref?.(); } catch {}
+  ctx.effect(() => () => clearInterval(watchdogTimer));
+
+  // ---- On plugin start: scan installed AI apps and connect them ----
+  const startupState = { running: false, lastRunAt: null, results: [], error: null };
+  const autoStartOnBoot = process.env.DSH_TTX_NO_AUTOSTART !== '1';
+  if (autoStartOnBoot) {
+    const startupTimer = setTimeout(async () => {
+      if (startupState.running) return;
+      startupState.running = true; startupState.error = null;
+      try {
+        const results = await autoConnectInstalled({
+          scan: scanInstalledApps(),
+          getStatus: async (id) => bridgeStatus(getAdapter(id), getWorkerPort(id)),
+          launch: async (id) => launchApp(getAdapter(id), getWorkerPort(id)),
+          log: (m) => console.log('[dsh-tongtianxia] ' + m),
+        });
+        startupState.results = results;
+        startupState.lastRunAt = new Date().toISOString();
+      } catch (e) { startupState.error = String((e && e.message) || e); }
+      finally { startupState.running = false; }
+    }, 1200);
+    try { startupTimer.unref?.(); } catch {}
+    ctx.effect(() => () => clearTimeout(startupTimer));
+  }
   let activeDisposers = [];
 
   // One queue per worker: a client UI is single-channel, but different
@@ -565,14 +668,13 @@ export function apply(ctx, rawConfig = {}) {
     {
       name: 'ttx_retry',
       description:
-        '换人重试：当某工人卡住/做不了（ttx_ask 超时无回复、或工人回复表示无法完成）时调用。自动从池中排除失败工人、按能力+成本+额度选出下一个空闲工人，用门禁里保存的原 brief 重新派发；记录到门禁 retries 与额度台账。若已无可换工人返回 exhausted:true。',
+        '换人重试：当某工人卡住/做不了（ttx_ask 超时无回复、或工人回复表示无法完成）时调用。自动从池中排除失败工人、按能力+成本+额度选出下一个空闲工人，用门禁里保存的原 brief 重新派发；记录到门禁 retries 与额度台账。重任务可能超过 1 小时，因此不暴露等待时长参数、不设 5 分钟短超时（内部只有 24 小时安全上限）。若已无可换工人返回 exhausted:true。',
       parameters: {
         type: 'object',
         properties: {
           taskId: { type: 'string', description: '任务 ID（必须已有门禁与保存的 brief）', required: true },
           failedWorker: { type: 'string', description: '失败/卡住的工人 id', required: true },
           reason: { type: 'string', description: '失败或卡住的证据/原因（写入门禁 retries）' },
-          waitMs: { type: 'number', description: '等待新工人回复毫秒数（默认 300000）' },
         },
         required: ['taskId', 'failedWorker'],
         additionalProperties: false,
@@ -585,6 +687,7 @@ export function apply(ctx, rawConfig = {}) {
           const gate = loadGate(file);
           if (!gate) return { ok: false, error: '门禁不存在：' + args.taskId };
           if (!gate.brief) return { ok: false, error: '门禁没有保存 brief（需重新 ttx_plan/ttx_review）' };
+          { const auth = authorizeDispatch(gate, args.taskId); if (!auth.allowed) return { ok: false, blocked: true, taskId: args.taskId, error: '门禁未通过，禁止重试派发：' + auth.reason, gate: auth.status }; }
           const { chooseRetryWorker } = await import('./lib/failover.js');
           const { buildQuotaView } = await import('./lib/quota.js');
           const { readMatrix } = await import('./lib/capability.js');
@@ -596,7 +699,8 @@ export function apply(ctx, rawConfig = {}) {
           }
           const t = resolveWorker(routing.worker);
           if (!t) return { ok: false, error: '目标工人不可用：' + routing.worker };
-          const r = await serialize(routing.worker, () => ask(t.adapter, t.port, gate.brief, { waitMs: args.waitMs }));
+          // Heavy tasks can take well over an hour: wait on actual completion, not a 5-minute cutoff.
+          const r = await serialize(routing.worker, () => ask(t.adapter, t.port, gate.brief, { waitMs: 24 * 60 * 60 * 1000 }));
           gate.retries = gate.retries || [];
           gate.retries.push({ failedWorker: args.failedWorker, reason: String(args.reason || '').slice(0, 500), replacement: routing.worker, at: new Date().toISOString(), sent: !!(r && r.ok) });
           if (r && r.ok) {
@@ -679,7 +783,7 @@ export function apply(ctx, rawConfig = {}) {
             let finalWorker = plan.routing.worker;
             let retried = null;
             if (ask && ask.ok && ask.timedOut && !ask.reply) {
-              retried = await find('ttx_retry').execute({ taskId: item.id, failedWorker: plan.routing.worker, reason: 'ttx_queue dispatch: timed out without reply', waitMs: args.waitMs || 300000 });
+              retried = await find('ttx_retry').execute({ taskId: item.id, failedWorker: plan.routing.worker, reason: 'ttx_queue dispatch: timed out without reply' });
               if (retried && retried.ok) { finalAsk = retried.result; finalWorker = retried.worker; }
             }
             const ok = !!(finalAsk && finalAsk.ok);
@@ -775,6 +879,9 @@ export function apply(ctx, rawConfig = {}) {
         getScan: () => scanInstalledApps(),
         getAutoClaim: () => readAutoClaim(autoClaimFile),
         setAutoClaim: async (patch) => writeAutoClaim(autoClaimFile, { ...readAutoClaim(autoClaimFile), ...patch }),
+        getWatchdog: () => readWatchdog(watchdogFile),
+        setWatchdog: async (patch) => { const clean = normalizeWatchdogPatch(patch || {}); const cur = readWatchdog(watchdogFile); return writeWatchdog(watchdogFile, { ...cur, ...clean }); },
+        getStartup: async () => ({ ...startupState, autoStart: autoStartOnBoot }),
         onAction: async (body) => {
           const type = String(body.type || '');
           const id = String(body.worker || '');
