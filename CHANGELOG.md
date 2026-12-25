@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.13.0 (2026-12-25)
+- **预设内置全部插件能力**：一统天下（PTC）预设声明从外部 `@local/dsh-tongtianxia-preset` 迁入本仓库 `cordis.patch.yml`，并随插件 bundle 一起发布；预设的 `plugins` 里新增 `tool-ttx-agent` 行（挂载本插件 `role: agent`），使用该预设的会话自动获得全部 16 个 `ttx_*` 工具且只在该预设内可见。
+- 插件支持 `role: host | agent`：`host`（默认）只做面板、状态接口与后台服务，不再全局注册 `ttx_*`；`agent` 只注册全部 16 个 `ttx_*`，始终可用，不受宿主 panel 开关影响，也不启动重复的定时器/自动连接/守卫。
+- 移除旧 `tongtianxia-guard` 守卫与对 `tools.restrict({deny})` 的依赖；工具作用域改由预设内挂载天然隔离。
+- 预设 persona 与 `preset/skills/tongtianxia/SKILL.md` 更新：列出全部 16 个工具（含 `ttx_queue`、`ttx_probe`、`ttx_retry`、`ttx_gate` 等），统一把桌面 AI 工具称为 bot；技能目录改为从插件包相对解析，可移植。
+- 测试：新增 `test/preset-scope.test.mjs`（agent 注册 16 / host 注册 0、bundle 接线、技能存在），`tools.test.mjs` 显式使用 `role: agent`。
+- 面板文案：「全局桥接」改为「后台服务」（不再控制 ttx_* 工具可用性）。
+
 ## 0.2.0 (2026-12-24)
 - 新增 WorkBuddy 适配器（端口 9440，环境变量 CDP 启动，选择器实测校准）。
 - 新增审核硬门禁（持久化门禁、2 个不同审核者、最少 2 轮、≥2 APPROVE），ttx_ask/ttx_send 强制校验。

@@ -1,10 +1,12 @@
 /**
- * dsh-tongtianxia (一统天下) host plugin: DSH as the lead, a pool of free
- * AI desktop clients as workers, driven over CDP through one generic bridge.
+ * dsh-tongtianxia (一统天下): DSH as the lead, a pool of AI desktop bots driven
+ * over CDP through one generic bridge.
  *
- * The ttx_* tools register globally only while the persistent switch in the
- * left panel is ON. Per-worker serialization keeps each client single-channel;
- * different workers run in parallel.
+ * The same package is mounted twice:
+ *   - role=host (default): panel/bridge/background services only; never registers ttx_* tools.
+ *   - role=agent (inside the 一统天下 preset): registers all 16 ttx_* tools scoped to that preset,
+ *     always available to Agents using the preset (independent of the host panel switch).
+ * Per-bot serialization keeps each client single-channel; different bots run in parallel.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -91,11 +93,20 @@ function resolveWorker(id) {
 }
 
 export function apply(ctx, rawConfig = {}) {
+  // role='agent': mounted inside the 一统天下 preset; registers all ttx_* tools scoped to this preset.
+  // role='host' (default): profile-wide panel/bridge/background only; never registers ttx_* tools.
+  const role = rawConfig && rawConfig.role === 'agent' ? 'agent' : 'host';
+  const isAgent = role === 'agent';
   const stateFile = resolveStateFile();
-  const state = { enabled: readState(stateFile).enabled };
+  const state = { enabled: isAgent ? true : readState(stateFile).enabled };
   const runsDir = path.join(resolveRunsDir(), 'live');
   fs.mkdirSync(runsDir, { recursive: true });
   const autoClaimFile = resolveAutoClaimFile(stateFile);
+  const watchdogFile = path.join(path.dirname(stateFile), 'watchdog.json');
+  const startupState = { running: false, lastRunAt: null, results: [], error: null };
+  const autoStartOnBoot = process.env.DSH_TTX_NO_AUTOSTART !== '1';
+  // Host-only background services (never duplicated in the preset-scoped agent instance).
+  if (!isAgent) {
   let autoClaimRunning = false;
   const maybeAutoClaim = async () => {
     try {
@@ -118,7 +129,6 @@ export function apply(ctx, rawConfig = {}) {
   ctx.effect(() => () => clearInterval(autoTimer));
 
   // ---- Anti-stuck watchdog (switch default OFF, persisted in watchdog.json) ----
-  const watchdogFile = path.join(path.dirname(stateFile), 'watchdog.json');
   const watchdogBusySince = new Map();
   const watchdogRecovering = new Set();
   let lastWatchdogCheck = 0;
@@ -195,8 +205,6 @@ export function apply(ctx, rawConfig = {}) {
   ctx.effect(() => () => clearInterval(watchdogTimer));
 
   // ---- On plugin start: scan installed AI apps and connect them ----
-  const startupState = { running: false, lastRunAt: null, results: [], error: null };
-  const autoStartOnBoot = process.env.DSH_TTX_NO_AUTOSTART !== '1';
   if (autoStartOnBoot) {
     const startupTimer = setTimeout(async () => {
       if (startupState.running) return;
@@ -215,6 +223,7 @@ export function apply(ctx, rawConfig = {}) {
     }, 1200);
     try { startupTimer.unref?.(); } catch {}
     ctx.effect(() => () => clearTimeout(startupTimer));
+  }
   }
   let activeDisposers = [];
 
@@ -847,24 +856,20 @@ export function apply(ctx, rawConfig = {}) {
       }
     }
   };
-  const syncTools = () => {
-    if (state.enabled && activeDisposers.length === 0) {
-      activeDisposers = toolDefs.map((definition) => ctx.tools.register(definition));
-    } else if (!state.enabled && activeDisposers.length > 0) {
-      disposeTools();
-    }
-  };
-  const setEnabled = async (next) => {
-    const value = writeState(next, stateFile);
-    state.enabled = value.enabled;
-    syncTools();
-    return { enabled: state.enabled };
-  };
+  if (isAgent) {
+    // Preset-scoped mode: every ttx_* tool is always registered for Agents using this preset.
+    activeDisposers = toolDefs.map((definition) => ctx.tools.register(definition));
+    ctx.effect(() => () => disposeTools());
+  }
 
-  syncTools();
-  ctx.effect(() => () => disposeTools());
-
-  ctx.inject(['webServer'], (svcCtx) => {
+  if (!isAgent) {
+    // Host mode: panel/bridge only. ttx_* tools are NOT registered globally; they live in the preset.
+    const setEnabled = async (next) => {
+      const value = writeState(next, stateFile);
+      state.enabled = value.enabled;
+      return { enabled: state.enabled };
+    };
+    ctx.inject(['webServer'], (svcCtx) => {
     try {
       const webServer = svcCtx.get('webServer');
       if (!webServer || typeof webServer.register !== 'function') return;
@@ -915,4 +920,5 @@ export function apply(ctx, rawConfig = {}) {
       console.warn('[dsh-tongtianxia] 状态接口注册失败:', (error && error.message) || error);
     }
   });
+  }
 }

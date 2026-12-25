@@ -19,8 +19,8 @@ const ctx = {
   inject: () => {},
 };
 const plugin = await import('../index.js');
-plugin.apply(ctx, {});
-assert.equal(defs.size, 16, '16 tools registered');
+plugin.apply(ctx, { role: 'agent' });
+assert.equal(defs.size, 16, '16 tools registered (agent role)');
 for (const name of ['ttx_status','ttx_launch','ttx_new_chat','ttx_send','ttx_ask','ttx_read','ttx_workers','ttx_plan','ttx_probe','ttx_quota','ttx_review','ttx_enable','ttx_disable','ttx_gate','ttx_retry','ttx_queue']) {
   assert.ok(defs.has(name), 'missing tool ' + name);
 }

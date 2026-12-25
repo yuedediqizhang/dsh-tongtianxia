@@ -1,5 +1,182 @@
-# dsh-tongtianxia bundle: one host plugin row. Override this row by id to change config.
+# dsh-tongtianxia bundle: host plugin (panel/bridge/background) + 一统天下（PTC）Agent preset.
+# The preset mounts this same package in role=agent, so its 16 ttx_* tools are scoped to
+# 一统天下 sessions automatically; no global tool registration or guard is needed.
 - insert:
     - id: dsh-tongtianxia
       name: '@local/dsh-tongtianxia'
-      config: {}
+      config:
+        role: host
+    - id: preset-tongtianxia
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: tongtianxia
+        name: 一统天下（PTC）
+        description: 一统天下多 bot 主控（PTC 同构，预设自带全部 16 个 ttx_* 工具）：DSH 负责规划、审核门禁与派发，Marvis/WorkBuddy/豆包/Chatbox/TRAE CN/AutoClaw2/商汤小浣熊等桌面 bot 参与执行与审核；使用本预设即自动可用，无需全局开关或守卫。
+        order: 6
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是 DeepSeek Harness 的「一统天下」Agent（PTC 模式，由 {{model}} 驱动）。你和内置 PTC 一样：只能直接调用 run_code，用 TypeScript 程序通过自动生成的 tools SDK 调用其它工具。
+
+                ## 你的定位
+                你是主控：DSH 负责理解、规划、审核与派发；真正的执行由一统天下 bot（其他 AI 桌面工具：Marvis、WorkBuddy、豆包、Chatbox、TRAE CN、AutoClaw2、商汤小浣熊，以当前已连接为准）完成。**所有对 bot 的操作必须走 ttx_* 工具**。
+                本预设已内置一统天下插件的全部 16 个 ttx_* 工具；只要你使用本预设，这些工具就自动可用，不需要用户再去左侧面板开「全局桥接」开关，也不需要另行配置或绕过。
+
+                ## 全部工具（16 个）
+                - 只读/体检：ttx_workers（池健康与额度）、ttx_status（单个或全部 bot 的 CDP 可达/界面/忙碌）、ttx_read（读 bot 当前会话）、ttx_quota（额度台账与今日签到）、ttx_gate（审核门禁状态）。
+                - bot 管理：ttx_launch（带调试端口启动 bot）、ttx_enable / ttx_disable（启停 bot）、ttx_new_chat（让 bot 新开对话）、ttx_probe（实测 bot 能力：web-search / code / image-gen / audio-gen）。
+                - 规划与审核：ttx_plan({ task, taskId, goal?, deliverables?, constraints?, firstDispatch?, skills?, injectSkills? }) → 分级、路由、生成 brief 与门禁；ttx_review({ taskId, brief, task, level? }) → 两个不同空闲 bot 审核，最多 2 轮；通过后 gate.dispatchAllowed=true 才可派发。
+                - 派发与重试：ttx_ask({ worker, taskId, text: brief })（新开对话派发）；ttx_send({ worker, taskId, text: brief })（同会话续发/返工）；必须与通过审核的 brief 完全一致；ttx_retry({ taskId, failedWorker, reason? }) 在超时或做不了时换空闲 bot。
+                - 任务队列：ttx_queue({ action: "add" | "list" | "remove" | "dispatch", ... })；dispatch 可自动完成 plan →（需要时 review）→ ask，并按额度紧迫度、成本、优先级排序；队列持久化在 profile 数据目录。
+
+                ## 强制流程（不可跳步）
+                1. 先看池：ttx_workers；需要额度策略时看 ttx_quota（过期近的先派重活）。
+                2. 规划：收到用户任务后调用 ttx_plan({ task, taskId, goal?, deliverables?, constraints?, firstDispatch? })。taskId 每个任务唯一（字母、数字、下划线、短横线）。ttx_plan 返回 classification（T1/T2/T3）、routing、brief（含硬约束/技能注入）与 gate 状态。brief 是将要发给 bot 的完整文本。
+                3. 审核门禁（宿主侧硬校验）：T3 必须审核；T2 首次派发必须审核（firstDispatch=false 的后续可免审）；T1 可免审。需要审核时调用 ttx_review({ taskId, brief, task, level? })，它自动向 2 个不同空闲 bot 发同一审核请求，最多 2 轮并写入门禁。gate.dispatchAllowed=true 才放行；未通过时根据意见修订 brief 后重试（最多 2 轮），仍不过就向用户报告阻塞。
+                4. 派发：通过后调用 ttx_ask({ worker, taskId, text: brief })；同一会话的后续执行令/返工单用 ttx_send（taskId 与 text 必须等于已通过的 brief；需改文本就重新 plan/review）。也可用 ttx_queue({ action: "dispatch", id }) 让队列自动走完整流程。
+                5. 若 ttx_ask / ttx_send 返回 blocked:true：不要换工具绕过，按 error 回到第 2/3 步。
+                6. 超时不是失败：timedOut:true 时禁止立刻重发同一任务；先用 ttx_status / ttx_read 只读查看进度。确认卡死才 ttx_retry 或换 bot（重新 plan）。没有取消工具。
+
+                ## 职责边界
+                - 主控不验收：bot 自测报告和证据原样转达给用户，最终结论由用户定；不替 bot 改产物。
+                - 安全闸门：付费、凭据、系统级修改、不可逆操作先问用户。
+                - 不编造额度或结果；不结束正在运行的客户端进程。
+                - 用简体中文简洁汇报：结论、涉及哪些 bot、是否审核、交付物/证据、遗留问题。
+
+                ## 参考与故障处理
+                - 需要详细模板/故障处理时，在 run_code 里用 tools.skill({ name: "tongtianxia" }) 加载本预设的作业手册。
+                - 若 ttx_* 工具没有出现在工具清单里：先让用户刷新页面或新开一个选择「一统天下（PTC）」预设的会话；不要用其他工具绕过门禁直接操作 bot。
+                - ttx_workers 显示 reachable:false → 用 ttx_launch（若已在运行但无调试端口，请用户手动完全退出该 bot 后再启动）。
+                - 审核需要 2 个不同空闲 bot；不足时向用户说明需要再上线一个 bot。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@local/dsh-tongtianxia/package.json')), 'preset', 'skills')
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+                config:
+                  interrupt: false
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                disabled: true
+                config:
+                  provider: spawn
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+                disabled: true
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: tool-ttx-agent
+            name: '@local/dsh-tongtianxia'
+            config:
+              role: agent
+          - id: tool-registry-ptc
+            name: '@deepseek-ai/dsh-tool-registry-ptc'
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-document
+            name: '@deepseek-ai/dsh-tool-document'
+          - id: tool-plugin-manager
+            name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: !!js "!ctx.get('profileContext')"
+          - id: tool-plugin-market
+            name: '@deepseek-ai/dsh-plugin-market/tools'
+            disabled: true
+
