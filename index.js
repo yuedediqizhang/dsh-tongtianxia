@@ -17,6 +17,7 @@ import { scanInstalledApps } from './lib/scan-apps.js';
 import { resolveZaobaDir } from './lib/zaoba-dir.js';
 import { readWatchdog, writeWatchdog, normalizeWatchdogPatch, shouldRecover } from './lib/watchdog.js';
 import { autoConnectInstalled } from './lib/startup-connect.js';
+import { killPortOwner, toggleConnect, readConnectMap, isConnectEnabled } from './lib/connection.js';
 import { ADAPTERS, getAdapter, readWorkers, writeWorkers } from './lib/adapters/index.js';
 import {
   status as bridgeStatus,
@@ -89,8 +90,22 @@ function resolveWorker(id) {
   const workers = readWorkers();
   const cfg = workers[id];
   if (!cfg || cfg.enabled === false) return null;
+  // Per-app connection switch: off means this worker must never be driven.
+  if (cfg.connect === false) return null;
   return { adapter, port: Number(cfg.port) || 9333 };
 }
+
+const workerName = (id) => {
+  const adapter = getAdapter(id);
+  return (adapter && adapter.name) || String(id);
+};
+/** Precise reason a worker is unusable, so the panel switch is not mistaken for a missing adapter. */
+const noWorker = (id) => {
+  if (getAdapter(id) && !isConnectEnabled(id)) {
+    return { ok: false, error: `「${workerName(id)}」的连接开关已关闭：请先在一统天下面板把该应用的连接开关打开。` };
+  }
+  return { ok: false, error: `未知或未启用的工人：${id}` };
+};
 
 export function apply(ctx, rawConfig = {}) {
   // role='agent': mounted inside the 一统天下 preset; registers all ttx_* tools scoped to this preset.
@@ -134,20 +149,6 @@ export function apply(ctx, rawConfig = {}) {
   let lastWatchdogCheck = 0;
   const getWorkerPort = (id) => Number(readWorkers()[id]?.port) || 9333;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const killPortOwner = async (port) => {
-    const pids = new Set();
-    try {
-      const { stdout } = await execFileAsync('netstat', ['-ano'], { windowsHide: true, maxBuffer: 3 * 1024 * 1024 });
-      for (const line of String(stdout).split(/\r?\n/)) {
-        const m = line.trim().match(/^TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i);
-        if (m && Number(m[1]) === Number(port)) pids.add(Number(m[2]));
-      }
-    } catch {}
-    for (const pid of pids) {
-      try { await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15000 }); } catch {}
-    }
-    return [...pids];
-  };
   const recoverWorker = async (id, reason) => {
     if (watchdogRecovering.has(id)) return;
     const adapter = getAdapter(id);
@@ -186,7 +187,7 @@ export function apply(ctx, rawConfig = {}) {
       for (const id of Object.keys(ADAPTERS)) {
         if (watchdogRecovering.has(id)) continue;
         const wcfg = workers[id];
-        if (!wcfg || wcfg.enabled === false) { watchdogBusySince.delete(id); continue; }
+        if (!wcfg || wcfg.enabled === false || wcfg.connect === false) { watchdogBusySince.delete(id); continue; }
         const adapter = getAdapter(id);
         let st = null;
         try { st = await bridgeStatus(adapter, getWorkerPort(id)); } catch {}
@@ -300,7 +301,7 @@ export function apply(ctx, rawConfig = {}) {
         serialize(args.worker, async () => {
           if (!state.enabled) return OFF_RESULT();
           const t = resolveWorker(args.worker);
-          if (!t) return { ok: false, error: `未知或未启用的工人：${args.worker}` };
+          if (!t) return noWorker(args.worker);
           try {
             return await launchApp(t.adapter, args.port || t.port, { installRoot: t.adapter.launch?.installRoot });
           } catch (error) {
@@ -322,7 +323,7 @@ export function apply(ctx, rawConfig = {}) {
         serialize(args.worker, async () => {
           if (!state.enabled) return OFF_RESULT();
           const t = resolveWorker(args.worker);
-          if (!t) return { ok: false, error: `未知或未启用的工人：${args.worker}` };
+          if (!t) return noWorker(args.worker);
           try {
             return await newChat(t.adapter, t.port);
           } catch (error) {
@@ -350,7 +351,7 @@ export function apply(ctx, rawConfig = {}) {
         serialize(args.worker, async () => {
           if (!state.enabled) return OFF_RESULT();
           const t = resolveWorker(args.worker);
-          if (!t) return { ok: false, error: `未知或未启用的工人：${args.worker}` };
+          if (!t) return noWorker(args.worker);
           const g = gateCheck(args.taskId, args.text);
           if (!g.allowed) return { ok: false, blocked: true, taskId: args.taskId || null, error: '审核门禁未通过，禁止派发：' + g.reason, gate: g.gate ? gateStatus(g.gate) : null };
           try {
@@ -382,7 +383,7 @@ export function apply(ctx, rawConfig = {}) {
         serialize(args.worker, async () => {
           if (!state.enabled) return OFF_RESULT();
           const t = resolveWorker(args.worker);
-          if (!t) return { ok: false, error: `未知或未启用的工人：${args.worker}` };
+          if (!t) return noWorker(args.worker);
           const g = gateCheck(args.taskId, args.text);
           if (!g.allowed) return { ok: false, blocked: true, taskId: args.taskId || null, error: '审核门禁未通过，禁止派发：' + g.reason, gate: g.gate ? gateStatus(g.gate) : null };
           try {
@@ -411,7 +412,7 @@ export function apply(ctx, rawConfig = {}) {
       execute: async (args) => {
         if (!state.enabled) return OFF_RESULT();
         const t = resolveWorker(args && args.worker);
-        if (!t) return { ok: false, error: `未知或未启用的工人：${args && args.worker}` };
+        if (!t) return noWorker(args && args.worker);
         try {
           return await readMessages(t.adapter, t.port, args.limit);
         } catch (error) {
@@ -873,6 +874,9 @@ export function apply(ctx, rawConfig = {}) {
     try {
       const webServer = svcCtx.get('webServer');
       if (!webServer || typeof webServer.register !== 'function') return;
+      // One shared code path for the per-app connection switch: persist first, then
+      // act (on = launch + verify, off = kill whatever owns the CDP port).
+      const applyConnect = async (id, enabled) => toggleConnect(id, enabled);
       const handle = createApiHandler({
         getEnabled: () => state.enabled,
         setEnabled: async (next) => setEnabled(next),
@@ -887,22 +891,15 @@ export function apply(ctx, rawConfig = {}) {
         getWatchdog: () => readWatchdog(watchdogFile),
         setWatchdog: async (patch) => { const clean = normalizeWatchdogPatch(patch || {}); const cur = readWatchdog(watchdogFile); return writeWatchdog(watchdogFile, { ...cur, ...clean }); },
         getStartup: async () => ({ ...startupState, autoStart: autoStartOnBoot }),
+        getConnect: () => readConnectMap(),
+        setConnect: async (worker, enabled) => applyConnect(worker, enabled),
         onAction: async (body) => {
           const type = String(body.type || '');
           const id = String(body.worker || '');
           const adapter = getAdapter(id);
           if (!adapter) return { ok: false, error: '未知应用：' + id };
-          if (type === 'connect') {
-            try {
-              const workers = readWorkers();
-              const port = Number(workers[id]?.port) || 9333;
-              const launched = await launchApp(adapter, port);
-              const st = await bridgeStatus(adapter, port);
-              return { ok: !!(st && st.ok && st.reachable), worker: id, launched: !!launched?.launched, alreadyRunning: !!launched?.alreadyRunning, status: st.ok ? { reachable: true, busy: !!st.ui?.busy, state: st.ui?.state } : { reachable: false, error: st.error } };
-            } catch (error) {
-              return { ok: false, worker: id, error: String((error && error.message) || error) };
-            }
-          }
+          if (type === 'connect') return await applyConnect(id, true);
+          if (type === 'disconnect') return await applyConnect(id, false);
           if (type === 'checkin') {
             return await runZaobaCheckin(id);
           }

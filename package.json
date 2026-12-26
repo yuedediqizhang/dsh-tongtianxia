@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-tongtianxia",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "private": true,
   "description": "一统天下：DSH 为主控，把多个免费 AI 桌面应用接入同一张任务板统一派发（通用 CDP 桥核 + 工人注册表 + 额度台账 + 审核门禁）。",
   "type": "module",

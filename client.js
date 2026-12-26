@@ -101,7 +101,9 @@ window.__ModuleLoader__.load({
       const a = props.app, online = props.online, busyW = props.busyW, pending = props.pending, note = props.note;
       const initial = a.name.slice(0, 1);
       const color = COLORS[a.id] || '#6366f1';
-      const tone = busyW ? 'warn' : online ? 'ok' : 'off';
+      const on = a.connectEnabled !== false;
+      const tone = !on ? 'off' : busyW ? 'warn' : online ? 'ok' : 'off';
+      const pillText = !on ? '开关已关' : busyW ? '忙碌中' : online ? '已连接' : '未连接';
       return h('div', { className: 'ttx-app' },
         h('div', { className: 'ttx-app-top' },
           h('div', { className: 'ttx-avatar', style: { background: 'linear-gradient(135deg,' + color + ',' + color + 'bb)' } }, initial),
@@ -109,7 +111,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ttx-name' }, a.name),
             h('div', { className: 'ttx-model' }, a.model || '未知模型'),
           ),
-          h(Pill, { tone: tone }, busyW ? '忙碌中' : online ? '已连接' : '未连接'),
+          h(Pill, { tone: tone }, pillText),
         ),
         h('div', { className: 'ttx-metrics' },
           h('div', { className: 'ttx-metric' }, h('div', { className: 'k' }, '可用额度'), h('div', { className: 'v' }, a.daily || '未知')),
@@ -120,8 +122,22 @@ window.__ModuleLoader__.load({
           h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' } }, a.checkinText || '未知'),
         ),
         h('div', { className: 'ttx-actions' },
-          h('button', { type: 'button', className: 'ttx-btn ' + (online ? '' : 'primary'), disabled: pending, onClick: () => props.act('connect', a.id) },
-            pending === 'connect' ? '连接中…' : online ? '已连接' : '连接'),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+            h('button', {
+              type: 'button',
+              className: 'ttx-switch ' + (on ? 'on' : ''),
+              role: 'switch',
+              'aria-checked': !!on,
+              'aria-label': a.name + ' 连接开关',
+              disabled: pending,
+              title: on ? '连接开关已开启：启动时会自动连接；关闭将立即断开并结束占用该应用调试端口的进程' : '连接开关已关闭：不会自动连接，也不会被派发任务',
+              onClick: () => props.act('connect-toggle', a.id),
+            }, h('span')),
+            h('span', { style: { fontSize: 12, fontWeight: 600, color: on ? '#16a34a' : 'var(--dsw-alias-label-secondary)' } },
+              pending === 'connect-toggle' ? '切换中…' : (on ? '连接开关 开' : '连接开关 关')),
+          ),
+          on && !online ? h('button', { type: 'button', className: 'ttx-btn primary', disabled: pending, onClick: () => props.act('connect', a.id) },
+            pending === 'connect' ? '连接中…' : '立即连接') : null,
           h('button', { type: 'button', className: 'ttx-btn green', disabled: pending, onClick: () => props.act('checkin', a.id) },
             pending === 'checkin' ? '领取中…' : '每日领积分'),
         ),
@@ -203,6 +219,24 @@ window.__ModuleLoader__.load({
 
       const act = async (type, id) => {
         if (busy) return;
+        if (type === 'connect-toggle') {
+          const target = apps.find((x) => x.id === id);
+          const next = !(target && target.connectEnabled);
+          setBusy(type + ':' + id);
+          setNotes((n) => ({ ...n, [id]: { ok: true, msg: next ? '正在开启连接…' : '正在断开连接…' } }));
+          try {
+            const r = await callApi('connect', { worker: id, enabled: next });
+            const reason = (r && (r.error || (r.status && r.status.error))) || '';
+            const killed = (r && Array.isArray(r.killedPids)) ? r.killedPids.length : 0;
+            const msg = next
+              ? (r && r.ok ? ((r.launched ? '开关已开 · 已启动客户端并连接' : '开关已开 · 已连接（运行中）')) : ('开关已开，但连接失败：' + (reason || '未知原因')))
+              : ('开关已关 · 已停止连接' + (killed ? ('（结束 ' + killed + ' 个进程）') : '（当前未在运行）'));
+            setNotes((n) => ({ ...n, [id]: { ok: next ? !!(r && r.ok) : !!(r && r.ok), msg } }));
+            await reload();
+          } catch (e) { setNotes((n) => ({ ...n, [id]: { ok: false, msg: String((e && e.message) || e) } })); }
+          finally { setBusy(''); }
+          return;
+        }
         setBusy(type + ':' + id);
         setNotes((n) => ({ ...n, [id]: { ok: true, msg: type === 'connect' ? '连接中…' : '签到中…' } }));
         try {
@@ -240,6 +274,7 @@ window.__ModuleLoader__.load({
         const zaoba = q.zaobaToday || null;
         return {
           id: a.id, name: a.name, port: a.port, model: a.model,
+          connectEnabled: a.connectEnabled !== false,
           daily: q.daily || '未知',
           used: q.creditsToday !== undefined && q.creditsToday !== null ? String(q.creditsToday) : (q.dispatchCountToday ? (q.dispatchCountToday + ' 次') : ''),
           checkinText: zaoba ? ((zaoba.status === 'success' || zaoba.status === 'already') ? ('今日已领 · ' + (zaoba.detail || zaoba.status)) : ((zaoba.detail || zaoba.status))) : '未接入每日自动签到（以客户端为准）',
@@ -274,7 +309,7 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'ttx-sect-head' },
           h('h2', null, '本机 AI 应用'),
-          h('span', { className: 'hint' }, loading ? '读取中…' : '点击卡片按钮可连接客户端或领取今日积分'),
+          h('span', { className: 'hint' }, loading ? '读取中…' : '连接开关：开=启动时自动连接并允许派发；关=立即断开且不再连接'),
         ),
         loading ? h('div', { className: 'ttx-note' }, '正在扫描本机应用…')
         : apps.length === 0 ? h('div', { className: 'ttx-note' }, '未扫描到已安装的 AI 应用。')
@@ -282,11 +317,11 @@ window.__ModuleLoader__.load({
             key: a.id, app: a, act,
             online: !!(pool[a.id] && pool[a.id].health && pool[a.id].health.reachable),
             busyW: !!(pool[a.id] && pool[a.id].health && pool[a.id].health.busy),
-            pending: busy === ('connect:' + a.id) ? 'connect' : busy === ('checkin:' + a.id) ? 'checkin' : '',
+            pending: busy === ('connect-toggle:' + a.id) ? 'connect-toggle' : busy === ('connect:' + a.id) ? 'connect' : busy === ('checkin:' + a.id) ? 'checkin' : '',
             note: notes[a.id] || null,
           }))),
         h('div', { className: 'ttx-foot' },
-          '说明：连接按钮会在客户端未运行时带调试端口启动；已连接状态表示 CDP 端口在线。每日领积分当前自动化的应用为 WorkBuddy 与 TRAE CN（zaoba），其余应用会提示暂不支持。设备上的可用额度以各客户端显示为准，今日已用来自插件台账。' + (startup && startup.lastRunAt ? ('　启动自动连接：' + startup.results.filter((r) => r.action === 'connected').length + '/' + startup.results.length + ' 已连接。') : (startup && startup.running ? '　启动自动连接进行中…' : '')),
+          '说明：每个应用都有独立的连接开关并持久保存（workers.json 的 connect 字段）。开关开启时，客户端未运行会带调试端口启动，之后启动 DSH 也会自动连接；开关关闭时立即断开（结束占用该应用调试端口的进程），启动时不再自动连接，也不会被派发任务。已连接状态表示 CDP 端口在线。每日领积分当前自动化的应用为 WorkBuddy 与 TRAE CN（zaoba），其余应用会提示暂不支持。设备上的可用额度以各客户端显示为准，今日已用来自插件台账。' + (startup && startup.lastRunAt ? ('　启动自动连接：' + startup.results.filter((r) => r.action === 'connected').length + '/' + startup.results.length + ' 已连接。') : (startup && startup.running ? '　启动自动连接进行中…' : '')),
         ),
         autoOpen ? h(AutoClaimModal, { cfg: auto, saving: autoSaving, onClose: () => setAutoOpen(false), onSave: saveAuto }) : null,
       );

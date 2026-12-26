@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.14.0 (2026-12-26)
+- **每个 bot 一个连接开关（持久化）**：面板每张应用卡片新增独立连接开关，状态存在 `<profile>/data/dsh-tongtianxia/workers.json` 的 `connect` 字段（缺省视为开启，旧配置文件无需迁移）。开启=允许连接（未运行则带调试端口启动，重启 DSH 也会自动连接）；关闭=**立即断开**（结束占用该 bot 调试端口的进程），启动时不再自动连接。
+- 关闭后 fail-closed：`ttx_*` 对该 bot 返回「连接开关已关闭」，防卡死守护不再对其重启，`/pool`、`/scan` 与面板状态胶囊都会反映开关状态。
+- 面板接口新增 `GET /ttx-bridge/api/connect`（读全部开关）与 `POST /ttx-bridge/api/connect { worker, enabled }`（翻转单个开关并即时执行动作），沿用同源校验 + `application/json` 校验；`POST /action` 同时支持 `connect` / `disconnect`。
+- 新增 `lib/connection.js`（`isConnectEnabled` / `setConnectFlag` / `readConnectMap` / `toggleConnect` / `connectWorker` / `disconnectWorker` / `killPortOwner`），`index.js` 里原来内联的 `killPortOwner` 改由它提供，watchdog 复用同一实现。
+- 测试：新增 `test/connect-switch.test.mjs`（默认开启、持久化读写、启动扫描跳过、扫描暴露开关、真实断连杀掉自建监听进程、HTTP 200/400/403/415 与跨请求持久化）。
+
 ## 0.13.0 (2026-12-25)
 - **预设内置全部插件能力**：一统天下（PTC）预设声明从外部 `@local/dsh-tongtianxia-preset` 迁入本仓库 `cordis.patch.yml`，并随插件 bundle 一起发布；预设的 `plugins` 里新增 `tool-ttx-agent` 行（挂载本插件 `role: agent`），使用该预设的会话自动获得全部 16 个 `ttx_*` 工具且只在该预设内可见。
 - 插件支持 `role: host | agent`：`host`（默认）只做面板、状态接口与后台服务，不再全局注册 `ttx_*`；`agent` 只注册全部 16 个 `ttx_*`，始终可用，不受宿主 panel 开关影响，也不启动重复的定时器/自动连接/守卫。
